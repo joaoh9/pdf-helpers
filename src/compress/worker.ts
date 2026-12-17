@@ -7,14 +7,13 @@ export type CompressResponse =
   | { ok: true; output: Uint8Array; inputSize: number; outputSize: number; usedOriginal: boolean }
   | { ok: false; error: string };
 
-let compiled: Promise<WebAssembly.Module> | undefined;
-
 function loadWasm() {
-  compiled ??= WebAssembly.compileStreaming(fetch(wasmUrl)).catch((error) => {
-    compiled = undefined;
-    throw error;
-  });
-  return compiled;
+  if (!wasmUrl.startsWith('data:')) return WebAssembly.compileStreaming(fetch(wasmUrl));
+  // Streaming a large data URL can stall Firefox. Decode the bundled bytes directly.
+  const binary = atob(wasmUrl.slice(wasmUrl.indexOf(',') + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  return WebAssembly.compile(bytes);
 }
 
 const createModule: GhostscriptFactory = async (options) => {
