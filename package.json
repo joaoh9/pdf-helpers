@@ -8,19 +8,26 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "test:offline": "npm run build && node tests/offline.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
+    "fflate": "^0.8.4",
     "pdf-lib": "^1.17.1",
+    "playwright": "^1.66.0",
     "typescript": "~7.0.2",
     "vite": "^8.3.6",
+    "vite-plugin-singlefile": "^2.3.4",
     "vitest": "^5.1.0"
   },
   "license": "AGPL-3.0-only",
   "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.1",
     "@jspawn/ghostscript-wasm": "^0.0.2",
+    "docx": "^9.17.0",
     "i18next": "^27.0.1",
-    "i18next-browser-languagedetector": "^8.3.0"
+    "i18next-browser-languagedetector": "^8.3.0",
+    "mupdf": "^1.28.6"
   }
 }

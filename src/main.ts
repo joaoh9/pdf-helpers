@@ -1,4 +1,9 @@
+import '@fontsource-variable/dm-sans';
 import './style.css';
+import CompressWorker from './compress/worker?worker&inline';
+import ConvertWorker from './convert/worker?worker&inline';
+import type { ConvertRequest, ConvertResponse } from './convert/worker';
+import type { ConversionMode } from './convert/docx';
 import type { ParseKeys } from 'i18next';
 import { PRESETS, type Preset } from './compress/ghostscript';
 import type { CompressRequest, CompressResponse } from './compress/worker';
@@ -11,7 +16,9 @@ const dropzone = $<HTMLLabelElement>('dropzone');
 const dropzoneTitle = $('dropzone-title');
 const dropzoneHint = $('dropzone-hint');
 const presetOptions = $('preset-options');
-const compressButton = $<HTMLButtonElement>('compress-button');
+const runButton = $<HTMLButtonElement>('run-button');
+const conversionOptions = $<HTMLFieldSetElement>('conversion-options');
+const compressionOptions = $<HTMLFieldSetElement>('compression-options');
 const languageSelect = $<HTMLSelectElement>('language-select');
 const statusBox = $('status');
 const result = $('result');
@@ -19,6 +26,9 @@ const download = $<HTMLAnchorElement>('download');
 
 type Status = { kind: 'info' | 'error'; message: () => string };
 type Outcome = { fileName: string; inputSize: number; outputSize: number };
+
+let converting = location.hash !== '#compress';
+let worker: Worker | undefined;
 
 let selectedFile: File | undefined;
 let status: Status | undefined;
@@ -28,7 +38,10 @@ let downloadUrl: string | undefined;
 function translateStaticText() {
   const t = i18next.t;
   document.documentElement.lang = currentLanguage();
-  document.title = t('meta.title');
+  const tool = converting ? 'convert' : 'compress';
+  $('title').textContent = t(`${tool}.title`);
+  $('lede').textContent = t(`${tool}.lede`);
+  document.title = `${t(`${tool}.title`)} · ${t('meta.title')}`;
   document.querySelector('meta[name="description"]')?.setAttribute('content', t('meta.description'));
   for (const element of document.querySelectorAll<HTMLElement>('[data-i18n]')) {
     element.textContent = t(element.dataset.i18n as ParseKeys);
@@ -69,10 +82,14 @@ function render() {
   const t = i18next.t;
 
   dropzone.classList.toggle('has-file', Boolean(selectedFile));
-  dropzoneTitle.textContent = selectedFile ? selectedFile.name : t('compress.dropTitle');
-  dropzoneHint.textContent = selectedFile
-    ? t('compress.fileHint', { size: formatBytes(selectedFile.size) })
-    : t('compress.dropHint');
+  dropzone.classList.toggle('compress', !converting);
+  dropzoneTitle.textContent = selectedFile?.name ?? t('file.drop');
+  dropzoneHint.textContent = selectedFile ? formatBytes(selectedFile.size) : t('file.or');
+  $('choose-text').textContent = selectedFile ? t('file.replace') : t('file.choose');
+  conversionOptions.hidden = !converting;
+  compressionOptions.hidden = converting;
+  runButton.hidden = !selectedFile || Boolean(outcome);
+  runButton.textContent = worker ? t('file.cancel') : t(converting ? 'convert.button' : 'compress.button');
 
   statusBox.hidden = !status;
   if (status) {
@@ -82,32 +99,59 @@ function render() {
 
   result.hidden = !outcome;
   if (outcome) {
+    const stem = outcome.fileName.replace(/\.pdf$/i, '');
+    download.textContent = t(converting ? 'convert.download' : 'compress.download');
+    download.download = converting ? `${stem}.docx` : `${stem}-${t('compress.downloadSuffix')}.pdf`;
+    $('sizes').hidden = converting;
+    if (converting) return;
     const saved = outcome.inputSize - outcome.outputSize;
     const percent = new Intl.NumberFormat(currentLanguage(), { style: 'percent' }).format(saved / outcome.inputSize);
     $('size-before').textContent = formatBytes(outcome.inputSize);
     $('size-after').textContent = formatBytes(outcome.outputSize);
     $('size-saved').textContent = `${formatBytes(saved)} (${percent})`;
-    download.download = `${outcome.fileName.replace(/\.pdf$/i, '')}-${t('compress.downloadSuffix')}.pdf`;
   }
 }
 
 function renderAll() {
+  $('convert-link').setAttribute('aria-current', converting ? 'page' : 'false');
+  $('compress-link').setAttribute('aria-current', converting ? 'false' : 'page');
   translateStaticText();
   renderPresets();
   render();
 }
 
+function resetJob() {
+  worker?.terminate();
+  worker = undefined;
+  if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+  downloadUrl = undefined;
+  download.removeAttribute('href');
+  outcome = undefined;
+  status = undefined;
+}
+
+window.addEventListener('hashchange', () => {
+  resetJob();
+  converting = location.hash !== '#compress';
+  renderAll();
+});
+for (const options of [conversionOptions, compressionOptions]) {
+  options.addEventListener('change', () => {
+    resetJob();
+    render();
+  });
+}
+
 function selectFile(file: File | undefined) {
   if (!file) return;
-  outcome = undefined;
+  resetJob();
+  fileInput.value = '';
   if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
     selectedFile = undefined;
-    status = { kind: 'error', message: () => i18next.t('compress.notPdf', { name: file.name }) };
+    status = { kind: 'error', message: () => i18next.t('file.notPdf', { name: file.name }) };
   } else {
     selectedFile = file;
-    status = undefined;
   }
-  compressButton.disabled = !selectedFile;
   render();
 }
 
@@ -127,47 +171,77 @@ dropzone.addEventListener('drop', (event) => {
   selectFile(event.dataTransfer?.files[0]);
 });
 
-const worker = new Worker(new URL('./compress/worker.ts', import.meta.url), { type: 'module' });
-
-function runCompression(request: CompressRequest) {
-  return new Promise<CompressResponse>((resolve) => {
-    worker.onmessage = ({ data }: MessageEvent<CompressResponse>) => resolve(data);
-    worker.onerror = (event) =>
-      resolve({ ok: false, error: event.message || i18next.t('compress.workerCrashed') });
-    worker.postMessage(request, [request.input.buffer]);
-  });
+function failed(message: () => string) {
+  resetJob();
+  status = { kind: 'error', message };
+  render();
 }
 
-compressButton.addEventListener('click', async () => {
-  if (!selectedFile) return;
-  const file = selectedFile;
-  const preset = (document.querySelector<HTMLInputElement>('input[name="preset"]:checked')?.value ?? 'ebook') as Preset;
-
-  compressButton.disabled = true;
-  outcome = undefined;
-  status = { kind: 'info', message: () => i18next.t('compress.working') };
+function finish(file: File, output: BlobPart, message?: () => string) {
+  resetJob();
+  const type = converting
+    ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    : 'application/pdf';
+  const blob = new Blob([output], { type });
+  downloadUrl = URL.createObjectURL(blob);
+  download.href = downloadUrl;
+  outcome = { fileName: file.name, inputSize: file.size, outputSize: blob.size };
+  if (message) status = { kind: 'info', message };
   render();
+}
 
-  const response = await runCompression({ input: new Uint8Array(await file.arrayBuffer()), preset });
-  compressButton.disabled = false;
-
-  if (!response.ok) {
-    const { error } = response;
-    status = { kind: 'error', message: () => i18next.t('compress.failed', { error }) };
+runButton.addEventListener('click', async () => {
+  if (worker) {
+    resetJob();
     render();
     return;
   }
+  if (!selectedFile) return;
+  const file = selectedFile;
+  const t = i18next.t;
+  const failure = () => failed(() => t(converting ? 'convert.failed' : 'compress.workerCrashed'));
+  let job: Worker | undefined;
+  try {
+    job = converting ? new ConvertWorker() : new CompressWorker();
+    worker = job;
+    job.onerror = () => {
+      if (worker === job) failure();
+    };
+    status = { kind: 'info', message: () => t(converting ? 'convert.working' : 'compress.working') };
+    render();
+    const input = new Uint8Array(await file.arrayBuffer());
+    if (worker !== job) return;
 
-  if (downloadUrl) URL.revokeObjectURL(downloadUrl);
-  downloadUrl = URL.createObjectURL(new Blob([response.output as BlobPart], { type: 'application/pdf' }));
-  download.href = downloadUrl;
-
-  outcome = { fileName: file.name, inputSize: response.inputSize, outputSize: response.outputSize };
-  status = response.usedOriginal
-    ? { kind: 'info', message: () => i18next.t('compress.alreadyOptimized') }
-    : undefined;
-  render();
+    if (converting) {
+      const mode = conversionOptions.querySelector<HTMLInputElement>('input:checked')!.value as ConversionMode;
+      job.onmessage = ({ data }: MessageEvent<ConvertResponse>) => {
+        if (worker !== job) return;
+        if (data.kind === 'progress') {
+          status = { kind: 'info', message: () => t('convert.progress', { page: data.page, total: data.total }) };
+          render();
+        } else if (data.kind === 'error') {
+          failed(() => t(`convert.${data.reason}`));
+        } else {
+          finish(file, data.output, () => mode === 'editable' && data.imagePages
+            ? t('convert.fallback', { count: data.imagePages }) : t('convert.ready'));
+        }
+      };
+      job.postMessage({ input, mode } satisfies ConvertRequest, [input.buffer]);
+    } else {
+      const preset = presetOptions.querySelector<HTMLInputElement>('input:checked')!.value as Preset;
+      job.onmessage = ({ data }: MessageEvent<CompressResponse>) => {
+        if (worker !== job) return;
+        if (!data.ok) return failed(() => t('compress.failed', { error: data.error }));
+        finish(file, data.output as BlobPart, data.usedOriginal ? () => t('compress.alreadyOptimized') : undefined);
+      };
+      job.postMessage({ input, preset } satisfies CompressRequest, [input.buffer]);
+    }
+  } catch {
+    if (job === worker) failure();
+  }
 });
+
+$('offline').hidden = !import.meta.env.PROD || location.protocol === 'file:';
 
 await initI18n();
 

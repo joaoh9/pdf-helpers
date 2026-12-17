@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 112" fill="none">
+  <defs>
+    <filter id="shadow" x="-40%" y="-40%" width="180%" height="200%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#71320e" flood-opacity=".12"/>
+    </filter>
+    <g id="sheet">
+      <path d="M8 0h37l17 17v55a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8Z" fill="white" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M45 0v11a6 6 0 0 0 6 6h11" fill="currentColor" fill-opacity=".2" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M12 19h17M12 27h34M12 35h27" stroke="currentColor" stroke-opacity=".44" stroke-width="3.5" stroke-linecap="round"/>
+      <rect x="-6" y="45" width="58" height="25" rx="5" fill="currentColor"/>
+    </g>
+  </defs>
+  <g filter="url(#shadow)" font-family="Helvetica,Arial,sans-serif" font-weight="bold" text-anchor="middle" fill="white">
+    <g transform="translate(30 15) rotate(-10 31 40)">
+      <use href="#sheet" color="#eb5541"/>
+      <text x="23" y="63" font-size="16">PDF</text>
+    </g>
+    <g transform="translate(152 15) rotate(9 31 40)">
+      <use href="#sheet" color="#3773dc"/>
+      <text x="23" y="62.5" font-size="14">DOCX</text>
+    </g>
+  </g>
+  <path d="M105 56h28m-10-10 10 10-10 10" stroke="#9c6a49" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="m12 20 5 5M6 34l7 1m200 51 6 5m-15 2 3 6" stroke="#f7a260" stroke-width="3" stroke-linecap="round"/>
+  <path d="M131 8q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9Zm-28 74q1 6 6 7-5 1-6 7-1-6-6-7 5-1 6-7Z" fill="#f7a260"/>
+</svg>
